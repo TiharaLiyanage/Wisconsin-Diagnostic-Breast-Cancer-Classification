@@ -1,0 +1,852 @@
+---
+title: "R Practical Exam"
+author: "Tihara L - 226075C"
+date: "2024-11-13"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+#install.packages("devtools")
+#install.packages("corrplot")
+#install_github("vqv/ggbiplot")
+#install.packages("caret")
+
+```
+
+```{r}
+library(psych)
+library(corrplot)
+library(ggplot2)
+library(car)
+library (devtools)
+library (ggbiplot)
+library(caret)
+library(MASS)
+```
+
+```{r}
+#Loading the data
+wdbc <- read.csv("G:/Uni docs/Sem 4/Multivariate methods/R lab exam/wdbc.data", header = FALSE)
+
+mydata <- wdbc
+head(mydata)
+```
+
+
+```{r}
+#Renaming the columns
+new_column_names <- c(
+  "ID", "Diagnosis", "Radius1", "Texture1", "Perimeter1", "Area1", "Smoothness1", 
+  "Compactness1", "Concavity1", "Concave_points1", "Symmetry1", "Fractal_dimension1",
+  "Radius2", "Texture2", "Perimeter2", "Area2", "Smoothness2", "Compactness2", 
+  "Concavity2", "Concave_points2", "Symmetry2", "Fractal_dimension2", 
+  "Radius3", "Texture3", "Perimeter3", "Area3", "Smoothness3", "Compactness3", 
+  "Concavity3", "Concave_points3", "Symmetry3", "Fractal_dimension3"
+)
+
+colnames(mydata) <- new_column_names
+
+head(mydata)
+```
+```{r}
+str(mydata) #To check the structure of data
+mydata$Diagnosis <- as.factor(mydata$Diagnosis) #To convert variable 2 to a factor variable
+dataset <- mydata[, -1] #To remove the ID column and save our data to a new object
+str(dataset)
+```
+
+```{r}
+#Missing values in the dataset
+colSums(is.na(dataset)) 
+
+#No missing values for each column
+```
+```{r}
+#View duplicates
+duplicate_entries <- duplicated(dataset) #Add duplicated entries to an object
+dataset[duplicate_entries, ] #View duplicates
+
+#No duplicated rows / entries
+```
+
+```{r}
+#Dot plot to check outliers
+par(mfrow = c(3, 3)) 
+
+for (var_name in names(dataset)) {
+  if (var_name != "Diagnosis") {
+    dotchart(dataset[[var_name]], main = paste("Dot Plot of", var_name),
+             xlab = var_name, pch = 19, col = "blue")
+  }
+}
+par(mfrow = c(1, 1)) 
+
+#Based on the dot plots we can visually see the presence of some outliers in our variables
+```
+
+
+```{r}
+#Outliers in each variable
+for (var_name in names(dataset)) {
+  if (var_name != "Diagnosis") {
+    z_scores <- scale(dataset[[var_name]])
+    outliers <- dataset[[var_name]][abs(z_scores) > 3.5]
+    cat("Outliers for", var_name, ":\n")
+    print(outliers)
+    cat("\n") # New line 
+  }
+}
+```
+
+```{r}
+#Removing outliers
+for (var_name in names(dataset)) {
+  if (var_name != "Diagnosis") {
+    z_scores <- scale(dataset[[var_name]])
+    cleaned_dataset <- dataset[abs(z_scores) <= 3.5 | is.na(z_scores), ]
+  }
+}
+
+str(cleaned_dataset)
+
+```
+
+```{r}
+# Fit models to see if we should keep or remove outliers
+# Logistic regression model on the original dataset
+logistic_model_original <- glm(Diagnosis ~ ., data = dataset, family = binomial)
+cat("Logistic Regression Summary for Original Dataset:\n")
+summary(logistic_model_original)
+
+# Logistic regression model on the cleaned dataset
+logistic_model_cleaned <- glm(Diagnosis ~ ., data = cleaned_dataset, family = binomial)
+cat("\nLogistic Regression Summary for Cleaned Dataset:\n")
+summary(logistic_model_cleaned)
+
+#We will chose the model without outliers
+
+#Residual deviance of cleaned dataset is better than that of the original dataset, this also contributed for the decision to remove the extreme outliers. 
+
+#The warning message suggests the optimization algorithm struggled to find a stable solution due to multicollinearity. Multicollinearity will be addressed in our dimension reductions. 
+
+```
+
+```{r}
+#Scaling / Standardizing the data excluding target
+New_data <- as.data.frame(scale(cleaned_dataset[ , !names(cleaned_dataset) %in% "Diagnosis"]))
+New_data$Diagnosis <- cleaned_dataset$Diagnosis
+#New_data
+
+#Scaling the data is crucial for PCA since the extreme values might be over represented in our PCs
+```
+
+```{r}
+#Summary statistics
+cat("\nSummary statistics of the cleaned dataset:\n")
+describe(cleaned_dataset)
+
+#Summary statistics of cleaned dataset is obtained to see the descriptive statistics before scaling
+
+cat("\nSummary statistics of the scaled dataset:\n")
+describe(New_data)
+
+#Since the New_data is scaled, the mean will be zero
+
+```
+
+```{r}
+#Box plots of cleaned and scaled data
+data_M <- subset(New_data, Diagnosis == "M")
+data_B <- subset(New_data, Diagnosis == "B")
+
+par(mfrow =c(1,2), mar=c(6,3,2,1))
+
+boxplot (data_M[, 1:30], main =" Malignant ", ylim =c(0,8), las =2, col = "blue")
+boxplot (data_B[, 1:30], main =" Benign ", ylim =c(0,8), las =2, col = "blue")
+
+#We can see that still there are several outliers in our variables. This is because we only removed the extreme outliers. If all outliers are removed, it may distort the analysis.
+```
+
+```{r}
+#Histograms for the cleaned and scaled data
+par(mfrow = c(3, 3))
+
+for (var in names(New_data)) {
+  if (var != "Diagnosis") {
+    hist(New_data[[var]], main = paste("Histogram of", var), xlab = var, col = "darkblue", border = "white")
+  }
+}
+
+#We can observe that some of our variables are skewed. 
+```
+
+```{r}
+#Correlation heatmap
+
+Cormap <- cor(New_data[, -(31)])
+corrplot(Cormap, 
+         method = "color",           
+         order = "hclust",            
+         addrect = 8,                 
+         rect.col = "black",        
+         rect.lwd = 2,                
+         tl.cex = 0.6,                
+         tl.col = "black",            
+         col = colorRampPalette(c("lightblue", "white", "darkblue"))(200), 
+         cl.pos = "r")  
+
+#VIF
+logit_model <- glm(Diagnosis ~ ., data = New_data, family = binomial)
+vif1 <- vif(logit_model)
+vif1
+
+#From the VIF figures and the correlation heatmap we can observe that there is high/perfect multicollinearity in our data. 
+#Dimensionality reduction techniques will address this issue.
+
+
+```
+
+```{r}
+#Correlation Matrix
+corr<- cor(New_data[, 1:30])
+round (corr , 3)
+
+#High correlations can be seen between the variables
+```
+
+```{r}
+barplot(table(New_data$Diagnosis), main = "Class Distribution", xlab = "Class", ylab = "Count", col = "lightblue")
+
+#A rule of thumb is to consider that there is imbalanced classes if the minority class is less than 10% - 20% of the majority class. In our dataset the Malignent class is much more than 20% of Benign class. Therefore we will not apply class balancing techniques for our data. 
+
+```
+
+
+```{r}
+#PRINCIPAL COMPONENT ANALYSIS
+#We have identified that out variables are highly correlated and have detected multicollinearity.
+
+features <- New_data[, 1:30]
+target <- New_data[, 31]
+var_pca <- prcomp(features, center = FALSE , scale.= FALSE) 
+
+#Centering and scaling not required in this part since it is already done above
+```
+
+```{r}
+#Importance of each PC
+summary(var_pca)
+
+#We can use 7 PCs according to the cumulative proportion of variance explained by the PCs. Since the cumulative proportion of PC7 is greater than 90% we will decide to have 7 PCs in our analysis based on this.
+```
+
+```{r}
+#Plots for checking how many PCs should be used
+plot (var_pca , type ="l", pch =19, main = "Scree plot for PCs")
+#plot (var_pca)
+#screeplot (var_pca)
+
+#From the Scree plot we can observe that the elbow point is at 3. After point 3 there is a drop in the variance explained by our PCs. From this we can see how the importance of each PC is gradually diminishing. We will use 2 PCs assuming that the elbow point is at 3 according to this criteria.
+```
+
+```{r}
+#Kaiser-Guttman criterion
+var_pca$sdev^2
+
+#6 of the PCs have variance above 1. Therefore according to Kaiser-Guttman criterion we will use 6 PCs
+```
+```{r}
+#Kaiser-Guttman criterion shows the percentage of variance explained by the PC. It is a simple and accurate measure to obtain the number of PCs to use in our analysis while maximizing the proportion of total variance explained by the said PCs. 
+
+#We will conclude with the decision of using 6 PCs since according to Kaiser-Guttman criterion. 
+```
+
+```{r}
+pairs.panels(var_pca$x[, 1:6], gap =0, bg = c("red ", " blue ")[target],pch=21)
+
+#Now we can see that the correlation between our PCs is zero. Therefore doing PCA has solved the problem of multicollinearity and curse of dimensionality. 
+```
+
+```{r}
+#Interpreting the PCs
+#print(var_pca)
+#When interpreting only the first 6 PCs will be considered in order to improve the clarity of the output.
+print(var_pca$sdev[1:6])        
+print(var_pca$rotation[, 1:6])  
+
+#All the variable signs in our PC1 is negative. Therefore, an interpretation of PC1 is that it doesn't represent any contrast between the variables.
+#The signs for the variables are both negative and positive for PCs 2 to 7. Therefore it can be said that all our PCs 2 to 7 represent a contrast between our variables.
+
+#The PCs are a linear combination of our variables
+#eg: PC1 = -0.22Rad1 -0.1Tex1 -0.23Area1 -0.14Sm1 + ... + -0.12Sym3 -0.13Frac3
+
+```
+
+```{r}
+sum(var_pca$rotation[ ,1]^2)
+
+#The sum squares of our rotations / loadings is 1. This is a constraint in calculating loadings. 
+```
+
+```{r}
+ggbiplot (var_pca, choices =c(1,2), groups =target , obs.scale=1, var.scale=1, ellipse = TRUE) +     labs(title = "PCA: PC1 vs PC2")
+#PC1 explains about 44.5% and PC2 explains about 18.4% of the variability.
+
+#From the arrows we can see the high correlation among our variables
+
+#All our variables contribute negatively to PC1, whereas there is a contrast of variables in their contribution to PC2.
+
+#Furthermore, we can see that Benign group have much larger values for our PC1 than Malignant group. Therefore, it can be said that PC1 separates observations of Benign from Malignant. 
+
+ggbiplot (var_pca, choices =c(1,3), groups =target , obs.scale=1, var.scale=1, ellipse = TRUE) +     labs(title = "PCA: PC1 vs PC3")
+#According to the above biplot PC1 explains about 44.5% and PC2 explains about 9.5% of the variability.
+
+#From the arrows we can see the high correlation among our variables
+
+#All our variables contribute negatively to PC1, whereas there is a contrast of variables in their contribution to PC2.
+
+#Furthermore, we can see that Benign group have much larger values for our PC1 than Malignant group. Therefore, it can be said that PC1 separates observations of Benign from Malignant. 
+
+ggbiplot (var_pca, choices =c(2,3), groups =target , obs.scale=1, var.scale=1, ellipse = TRUE) +     labs(title = "PCA: PC2 vs PC3")
+
+#An important observation from this biplot is that all our observations are on top of each other. We cannot observe the 2 categories separatley from each other. Therefore it is reasonable to say that the PC2 and PC3 does not contribute in separating the observations of Benign from Malignant. However, these PCs are also important since it explains a significant proportion of the variance in our data. 
+
+```
+
+```{r}
+#Predict PCs - Additional
+predict (var_pca,newdata = tail (features,2))
+```
+
+```{r}
+loadings <- var_pca$rotation
+
+for (i in 1:6) {
+  cat("Top contributing features for PC", i, ":\n")
+  top_features <- sort(abs(loadings[, i]), decreasing = TRUE)
+  print(top_features)
+  cat("\n") 
+}
+
+#From the loadings of each feature, their contributions for the PCs can be determined. 
+
+#PC1 
+#This component is primarily influenced by features like Concave_points1, Concavity1, Concave_points3 and Compactness1, along with Perimeter and Radius measurements. These variables are strongly associated with the shape and size irregularities in tumor cells. PC1 likely represents variations in the structure and perimeter irregularity of tumor boundaries, which are critical in distinguishing tumor malignancy.
+
+#PC2
+#PCs is mainly affected by Fractal_dimension1, Fractal_dimension2, Fractal_dimension3,       Compactness2. This component appears to capture complexity in the tumor cell structure, potentially indicating texture and edge sharpness in tumor imaging. Fractal dimensions often relate to boundary complexity, suggesting that PC2 represents fine details of tumor texture.
+
+#PC3
+#Texture2, Smoothness2, Symmetry2, Symmetry3 are highly contributing in PC3, suggesting it reflects variations in the smoothness and symmetry of tumor cells. This component likely relates to the uniformity of cell shapes and textures, capturing broader characteristics of the tumor surface that can indicate differences in tumor texture.
+
+#PC4
+#Texture3, Texture1, Texture2, Smoothness1 are highly contributing in PC4. These features likely relate to the degree of coarseness or homogeneity of the tumor, which may distinguish between benign and malignant types where malignant tumors often show irregular textures.
+
+#PC5
+#Smoothness1, Concavity2, Smoothness3, Symmetry1  are the features with the high contributions for PC5. This component may represent the structural regularity of the tumor, suggesting that lower values in this PC could indicate more irregular or jagged edges typical of malignant tumors.
+
+#PC6
+#Symmetry3, Symmetry2, Symmetry1, Smoothness3 contribute highly to PC6. With symmetry and smoothness as primary contributors, this component reflects the orderliness and evenness in cell growth. Symmetry tends to be higher in benign tumors, while asymmetry (lower values in this PC) can indicate malignancy.
+
+```
+
+```{r}
+pca_data <- as.data.frame(var_pca$x)  
+pca_data$Diagnosis <- target          
+
+#Plot PC1 vs PC2
+ggplot(pca_data, aes(x = PC1, y = PC2, color = Diagnosis)) +
+  geom_point(alpha = 0.7) +
+  labs(title = "PCA: PC1 vs PC2", x = "Principal Component 1", y = "Principal Component 2") +
+  theme_minimal()
+
+#Plot PC2 vs PC3
+ggplot(pca_data, aes(x = PC2, y = PC3, color = Diagnosis)) +
+  geom_point(alpha = 0.7) +
+  labs(title = "PCA: PC2 vs PC3", x = "Principal Component 2", y = "Principal Component 3") +
+  theme_minimal()
+
+#Plot PC1 vs PC3
+ggplot(pca_data, aes(x = PC1, y = PC3, color = Diagnosis)) +
+  geom_point(alpha = 0.7) +
+  labs(title = "PCA: PC1 vs PC3", x = "Principal Component 1", y = "Principal Component 3") +
+  theme_minimal()
+
+#The PCs are rotated to fit the horizontal and vertical axes. Then the sample points for each PC is plotted. By plotting different principal components against each other, we can visually assess whether the two classes (malignant and benign) are separable in this reduced space.
+
+#From the plots we can identify that PC1 has contributed highly in differentiating between malignant and benign classes. It indicates good separability in the reduced dimensional space, showing that PCA captured useful patterns that distinguish the two classes.
+
+#The sample points in the second plot lay on top of each other. This represents that our PC2 and PC3 does not contribute in the separability of the two classes. However the PCs are important since it captures a significant variability in the data.
+
+```
+
+```{r}
+#FACTOR ANALYSIS
+#Can we do a factor analysis?
+#KMO criterion for sampling adequecy
+KMO(r=cor(features))
+#Since the overall MSA is greater than 60 we can conduct factor analysis. 
+
+#Bartlett's test of sphericity
+cortest.bartlett(features)
+#Since p value is small we can conduct factor analysis
+
+#Determinant of the data matrix
+det(cor(features))
+#We can do factor analysis since our determinant is positive
+```
+
+```{r}
+FA <- fa(features, nfactors = ncol (features), rotate ="varimax")
+print(FA)
+#In varimax rotation we assume that our factors are not correlated.
+```
+
+```{r}
+#Determining the number of factors to be used.
+n_factors <- length(FA$e.values )
+scree <- data.frame (Factor_n=as.factor(1:n_factors),
+Eigenvalue = FA$e.values )
+ggplot (scree , aes (x= Factor_n, y= Eigenvalue , group =1)) +
+geom_point() + geom_line() +
+xlab (" Number of factors ") +
+ylab (" Initial  eigenvalue ") +
+labs ( title =" Scree plot ")
+
+#In the scree plot, there is a difficulty to identify the elbow point. Hence we will use the below method to conclude on the number of factors to be used.
+```
+
+```{r}
+fa.parallel(features)
+#According to this we will use 6 factors
+```
+
+```{r}
+#Factor analysis on our features
+var_fa <- fa(r=features,
+nfactors =6,
+fm="pa",
+max.iter=100,
+rotate ="varimax")
+print(var_fa)
+
+#PA1 explains 40% of our total variance
+#PA2 explains 21% of our total variance
+#PA5 explains 13% of our total variance
+#PA3 explains 9% of our total variance
+#PA4 explains 9% of our total variance
+#PA6 explains 8% of our total variance
+
+#Cumulative variance explained by our PA1 is 40%
+#Cumulative variance explained by our first 2 factors (PA1, PA2) is 61%
+#Cumulative variance explained by our first 3 factors (PA1, PA2, PA5) is 74%
+#Cumulative variance explained by our first 4 factors (PA1, PA2, PA5, PA3) is 84%
+#Cumulative variance explained by our first 5 factors (PA1, PA2, PA5, PA3, PA4) is 92%
+#Cumulative variance explained by our 6 factors (PA1, PA2, PA5, PA3, PA4, PA6) is 100%
+
+#The factors are given in the order of their contributions of explaining the variance of our features. 
+#We can see that using 6 factors is more than appropriate since the total cumulative proportion explained by our factors is 100%
+
+#By doing rotation, it will produce factors with variables having high loading for one factor and low loading for other factors. This is a more simpler structure and is preferred since it provides a clearer understanding of the underlying structures. 
+
+#If we do not include rotation, then it will result in many variables having high loading on many factors simultaneously. This may not clearly group the variables together and can result in lack of interpretability. 
+```
+
+```{r}
+fa.diagram(var_fa)            
+```
+
+```{r}
+#Factor loadings
+print(var_fa$loadings)
+
+#Factor loadings shows how high is the correlation between our features and the factors. 
+
+#From the below, it can be observed that there is a high correlation of the features Radius1, Perimeter1, Area1, Concavity1, Concave_points1, Radius2, Perimeter2, Area2, Radius3, Perimeter3, Area3 ,Concave_points3 with our first factor - PA1. Accordingly these will be grouped together for our first factor - PA1.
+
+#There is a high correlation of the features Compactness1, Fractal_dimension1, Compactness2, Concavity2, Concave_points2, Fractal_dimension2 ,Compactness3, Concavity3, Fractal_dimension3, with our second factor. Accordingly these will be grouped together for our second factor - PA2. 
+
+#There is a high correlation of the features Smoothness1, Smoothness3, for our third factor. Accordingly these will be grouped together for our third factor - PA3.
+
+#There is a high correlation of the features Texture2, Smoothness2, Symmetry2, for our fourth factor. Accordingly these will be grouped together for our fourth factor - PA4.
+
+#There is a high correlation of the features Texture1, Texture3, for our fifth factor. Accordingly these will be grouped together for our fifth factor - PA5.
+
+#There is a high correlation of the features Symmetry1, Symmetry3, for our sixth factor. Accordingly these will be grouped together for our sixth factor - PA6.
+
+#Since we are using the rotation for our factor analysis, we can see that some of variables have high loading for one factor and low loadings for the others. This is eaiser to be interpreted when we want to know which features are grouped together. 
+
+```
+
+```{r}
+eigenvalues <- var_fa$values
+print(eigenvalues)
+
+#eigenvalues represent the amount of variance in the dataset explained by each factor.
+#We have 30 features and accordingly can create 30 factors. Our first factor - PA1 has an eigenvalue of 13.27 representing that it represents a substantial proportion of the variance. 
+
+#Having an eigenvalue of greater than one is considered substantial in representing the variance of our data. 
+#From this also we can confirm that the total number of representative factors for our analysis is 6. 
+```
+
+```{r}
+#Features and there associated factors and loadings of each feature
+feature_groups <- data.frame(
+  Feature = rownames(var_fa$loadings),
+  Primary_Factor = NA,
+  Loading_Value = NA
+)
+
+for (i in 1:nrow(var_fa$loadings)) {
+  loadings <- abs(var_fa$loadings[i, ])
+  max_factor <- which.max(loadings)
+  feature_groups$Primary_Factor[i] <- max_factor
+  feature_groups$Loading_Value[i] <- loadings[max_factor]
+}
+
+print(feature_groups)
+
+#The below shows which factor each feature in our dataset belongs to based on the factor loading values. According to it, Radius1 belongs to factor 1 with loading of 0.96. Texture1 belongs to factor 5 with loading value of 0.82. Perimeter1 belongs to factor 1 with loading value of 0.95. 
+
+```
+
+```{r}
+factor_feature_list <- list()
+
+for (i in 1:nrow(var_fa$loadings)) {
+  loadings <- abs(var_fa$loadings[i, ])
+  max_factor <- which.max(loadings)
+  feature_name <- rownames(var_fa$loadings)[i]
+  if (is.null(factor_feature_list[[paste0("Factor_", max_factor)]])) {
+    factor_feature_list[[paste0("Factor_", max_factor)]] <- feature_name
+  } else {
+    factor_feature_list[[paste0("Factor_", max_factor)]] <- c(factor_feature_list[[paste0("Factor_", max_factor)]], feature_name)
+  }
+}
+
+print(factor_feature_list)
+
+#The below can be used to identify the factor groups. This is based on loadings. We can assign what each factor might represent in relation to tumor characteristics. 
+
+#Factor 1 - Size of tumor
+#This has of features of radius, perimeter, area indicates that this factor captures the tumor's dimensions. Concavity and concave points show irregularity patterns and are often associated with malignant tumors.
+
+#Factor 2 - Irregularity
+#Compactness and fractal dimension are indicative of how dense the tumor cells are.Concavity is associated with uneven or irregular borders. High values in these attributes are often linked to malignant tumors, as they reflect a more disorganized cell structure.
+
+#Factor 3 - Smoothness
+#Smoothness can indicate the degree of evenness in the cell edges, with higher smoothness often correlating with benign tumors. Lower smoothness may correlate with malignancy due to uneven cell borders.
+
+#Factor 4 - Texture Consistency
+#Symmetry in this context may point to uniformity in the cell structure. Tumors with more symmetry and consistent texture are generally less likely to be malignant.
+
+#Factor 5 - Texture Coarseness
+#Texture features shows the visual roughness of the tumor surface. Rougher textures are more common in malignant tumors due to irregular cell structures, whereas smoother textures are often seen in benign tumors.
+
+#Factor 6 - Symmetry
+#Symmetry is often a characteristic of benign tumors, as they tend to grow in a more orderly fashion, while malignant tumors often exhibit asymmetry due to uncontrolled cell growth and spread.
+
+```
+
+```{r}
+##REGRESSION ANALYSIS
+
+#Regression analysis with PCA
+reg_data_pca <- as.data.frame(var_pca$x[, 1:6])
+reg_data_pca$Diagnosis <- New_data$Diagnosis
+head(reg_data_pca)
+#We will only be using the top principal components since it represents a significance variance out of the total variance. 
+
+
+```
+
+```{r}
+#Regression analysis with FA
+fa_variables <- fa(features, nfactors = 6, scores = TRUE)  
+reg_data_fa <- as.data.frame(fa_variables$scores)         
+#head(reg_data_fa)
+
+reg_data_fa$Diagnosis <- New_data$Diagnosis  
+head(reg_data_fa)
+#We will only be using the top factors since it represents a significance variance out of the total variance. 
+
+```
+
+```{r}
+#Splitting data for PCA 
+set.seed(100)
+indices <- sample (1: nrow(reg_data_pca), 0.8* nrow (reg_data_pca))
+train_pca <- reg_data_pca[indices, ]
+test_pca <- reg_data_pca[-indices, ]
+#print(nrow(reg_data_pca))
+#print(nrow(train_pca))
+
+#Splitting the data for factor analysis
+set.seed(100)
+indices <- sample (1: nrow(reg_data_fa), 0.8* nrow (reg_data_fa))
+train_fa <- reg_data_fa[indices, ]
+test_fa <- reg_data_fa[-indices, ]
+#print(nrow(reg_data_fa))
+#print(nrow(train_fa))
+
+#Splitting the data in the original cleaned dataset
+set.seed(100)
+indices <- sample (1: nrow(New_data), 0.8* nrow (New_data))
+train_ori <- New_data[indices, ]
+test_ori <- New_data[-indices, ]
+
+```
+
+```{r}
+# Logistic regression using PCA components
+pca_model <- glm(Diagnosis ~ ., data = train_pca, family = binomial)
+summary(pca_model)
+
+pca_pred_prob <- predict(pca_model, test_pca, type = "response")
+pca_pred <- ifelse(pca_pred_prob > 0.5, 1, 0) 
+
+vif(pca_model)
+```
+
+```{r}
+# Logistic regression using factor analysis components
+fa_model <- glm(Diagnosis ~ ., data = train_fa, family = binomial)
+summary(fa_model)
+
+fa_pred_prob <- predict(fa_model, test_fa, type = "response")
+fa_pred <- ifelse(fa_pred_prob > 0.5, 1, 0)  
+
+vif(fa_model)
+
+```
+
+```{r}
+#Logistic regression on original features
+ori_model <- glm(Diagnosis ~ ., data = train_ori, family = binomial)
+summary(ori_model)
+
+ori_pred_prob <- predict(ori_model, test_ori, type = "response")
+ori_pred <- ifelse(ori_pred_prob > 0.5, 1, 0)
+
+vif(ori_model)
+```
+
+
+```{r}
+#Logistic regression is appropriate to be used when the variable that should be predicted (target variable) is a categorical variable. For example, logistic regression is appropriate when the target variable is True False, Yes No or 1 0 values. The dependent variable should generally follow a Bernoulli distribution. In our data also the target variable is either Malignant or Benign. There are 2 categories. Hence logistic regression is appropriate. 
+
+#Logistic regression is also valuable when we need to predict the likelihood of an event because it helps to determine the probabilities between any 2 classes. Even our binary classification problem is required to predict the probability that a particular person has the tumor or not. Hence logistic regression is appropriate when considered by this aspect as well. 
+
+#Logistic regression should not be used if our features is less than the number of observations. We can apply logistic regression for our dataset since we have a higher number of observations than our features. 
+
+#Further, logistic regression assumes that there is only little or no multicollinearity in our variables. After dimensionality reduction, we have eliminated the multicollinearity in our data. FA has lower vif values than PCA. 
+```
+
+
+```{r}
+#For PCA Model
+cat("PCA Model Confusion Matrix:\n\n")
+table(Predicted = pca_pred, Actual = test_pca$Diagnosis)
+
+# For FA Model
+cat("\nFA Model Confusion Matrix:\n\n")
+table(Predicted = fa_pred, Actual = test_fa$Diagnosis)
+
+# For Original Model
+cat("\nOriginal Model Confusion Matrix:\n\n")
+table(Predicted = ori_pred, Actual = test_ori$Diagnosis)
+
+```
+
+```{r}
+#Calculating the metrics - PCA
+cm_pca <- table(Predicted = pca_pred, Actual = test_pca$Diagnosis)
+
+TN_pca <- cm_pca[1, 1]
+FP_pca <- cm_pca[1, 2]
+FN_pca <- cm_pca[2, 1]
+TP_pca <- cm_pca[2, 2]
+
+accuracy_pca <- (TP_pca + TN_pca) / sum(cm_pca)
+precision_pca <- TP_pca / (TP_pca + FP_pca)
+recall_pca <- TP_pca / (TP_pca + FN_pca)  #sensitivity
+f1_score_pca <- 2 * (precision_pca * recall_pca) / (precision_pca + recall_pca)
+
+cat("PCA Model Metrics:\n")
+cat("Accuracy:", accuracy_pca, "\n")
+cat("Precision:", precision_pca, "\n")
+cat("Recall:", recall_pca, "\n")
+cat("F1 Score:", f1_score_pca, "\n\n")
+
+#Calculating the metrics - FA
+cm_fa <- table(Predicted = fa_pred, Actual = test_fa$Diagnosis)
+
+TN_fa <- cm_fa[1, 1]
+FP_fa <- cm_fa[1, 2]
+FN_fa <- cm_fa[2, 1]
+TP_fa <- cm_fa[2, 2]
+
+accuracy_fa <- (TP_fa + TN_fa) / sum(cm_fa)
+precision_fa <- TP_fa / (TP_fa + FP_fa)
+recall_fa <- TP_fa / (TP_fa + FN_fa)  #sensitivity
+f1_score_fa <- 2 * (precision_fa * recall_fa) / (precision_fa + recall_fa)
+
+cat("FA Model Metrics:\n")
+cat("Accuracy:", accuracy_fa, "\n")
+cat("Precision:", precision_fa, "\n")
+cat("Recall:", recall_fa, "\n")
+cat("F1 Score:", f1_score_fa, "\n\n")
+
+#Calculating the metrics - Original model
+cm_ori <- table(Predicted = ori_pred, Actual = test_ori$Diagnosis)
+
+TN_ori <- cm_ori[1, 1]
+FP_ori <- cm_ori[1, 2]
+FN_ori <- cm_ori[2, 1]
+TP_ori <- cm_ori[2, 2]
+
+accuracy_ori <- (TP_ori + TN_ori) / sum(cm_ori)
+precision_ori <- TP_ori / (TP_ori + FP_ori)
+recall_ori <- TP_ori / (TP_ori + FN_ori)  # also known as sensitivity
+f1_score_ori <- 2 * (precision_ori * recall_ori) / (precision_ori + recall_ori)
+
+cat("Original Model Metrics:\n")
+cat("Accuracy:", accuracy_ori, "\n")
+cat("Precision:", precision_ori, "\n")
+cat("Recall:", recall_ori, "\n")
+cat("F1 Score:", f1_score_ori, "\n")
+
+
+```
+
+```{r}
+#Accuracy: The PCA-based model demonstrates strong overall accuracy, indicating that the principal components retain imporatant information from the original dataset, enabling effective diagnostic predictions. The FA-based model shows slightly lower accuracy than the PCA model, though it is still high, indicating that the factor groupings capture important aspects of the original features but may lose some distinction.
+
+#Precision: High precision suggests that the PCA model is adept at correctly predicting benign cases and avoids many false positives, which is important for accurate diagnosis. FA model also minimizes false positives effectively, which is key for reducing misdiagnosis of benign cases.
+
+#Recall: The PCA model’s recall is also high, showing it captures most malignant cases. This indicates that the PCA transformation preserves key indicators associated with malignancy. The FA model’s recall is slightly lower, indicating that it misses a few more malignant cases than the PCA model.
+
+#F1 Score: The balanced F1 score in PCA shows that the PCA model is both accurate in its predictions and consistent across both positive and negative classes. The FA model’s F1 score, while slightly lower than that of PCA, still indicates good performance. It is reliable but may not balance precision and recall quite as well as PCA.
+
+#Comparison of dimension reduced techniques with original data
+#The original model, which uses all features without dimensionality reduction, achieves the highest accuracy, showing that some predictive details are lost when features are reduced.With the highest precision (0.9737) and recall (0.9250), the original model has the strongest performance in identifying both benign and malignant cases. 
+
+#This result shows that while dimensionality reduction aids interpretability, it comes with a small trade-off in diagnostic accuracy.
+
+#However we will consider to use a dimensionality reduction technique due to following. The original model, which uses all features without dimensionality reduction, can be prone to overfitting due to the large number of variables, especially if some are redundant. This may lead to decreased generalizability on new data. Further, a high-dimensional model is computationally intensive, making it slower and harder to interpret, which can be challenging for practical diagnostic use, where clarity and efficiency are important. It is also difficult to visualize the data with high dimensions.
+
+```
+
+
+```{r}
+#(e)
+
+#Accuracy: The PCA model achieves higher accuracy, indicating that the principal components effectively capture significant patterns in the data. The FA model demonstrates high accuracy, though slightly lower than the PCA model, suggesting that the factor grouping approach may capture fewer details compared to PCA.
+
+#Precision: With equal precision as FA, the PCA model minimizes false positives, making it reliable in predicting benign cases accurately. FA model is also adept at correctly predicting benign cases and avoiding false positives.
+
+#Recall: A higher recall score suggests the PCA model successfully identifies most malignant cases, though it slightly underperforms compared to precision. With a slightly lower recall, the FA model misses more malignant cases than the PCA model, indicating that it may not capture all relevant variance.
+
+#F1 Score: This balance of precision and recall shows that the PCA model is generally reliable, with good performance across both key measures. FA model is less balanced than the PCA model, primarily due to the lower recall.
+
+#The PCA model's performance indicates that its dimensionality reduction technique retains important information for tumor classification. PCA's focus on maximizing variance captures influential feature patterns.
+
+#The FA model's focus on grouping correlated features provides interpretability by feature clusters relevant to tumor characteristics. However, it may capture less overall data variance than PCA, which can limit its classification precision and recall slightly in this context.
+
+```
+
+```{r}
+#SUMMARY AND INSIGHTS
+
+#(a)
+
+#Comparison of concept
+
+#PCA
+#Principal Component Analysis reduces dimensionality by transforming original variables into uncorrelated components that maximize variance. PCA makes several PCs that maximize the variance of the dataset
+
+#FA
+#Factor analysis assumes that there are several unobserved groups which constitute our observed features. Therefore FA groups together the related features to one group. FA makes several factor groups. 
+
+
+#Comparison of performance
+
+#Accuracy is a metric that measures how often a model correctly predicts the outcome. Our PCA model correctly predicts the outcome a bit more of the times than factor analysis leading to a slightly higher accuracy. 
+
+#Recall is a metric that measures how often a machine learning model correctly identifies positive instances (true positives) from all the actual positive samples in the dataset. Recall is also higher in our PCA model showing that the said model correctly identifies the TPs from our positive samples more number of times than FA model. 
+
+#F1 score computes the average of precision and recall, where the relative contribution of both of these metrics are equal to F1 score. Perfect model will have a F1 score of 1. Based on the F1 score our PCA model is slightly more closer to a perfect model than FA model. 
+
+#Precision shows the quality of a positive prediction made by the model. Based on our model it asks the question, out of everyone who was predicted to have the disease, how many actually have it. Both our model is equal in terms of precision. 
+
+#While PCA shows a marginally better model performance, FA may be preferred for its interpret ability since factors align well with meaningful groups. 
+
+#However, if maximizing model performance is the priority, PCA could be the preferred choice.
+
+```
+
+```{r}
+#(b)
+
+#Patterns from PCA
+
+#In PCA, we observed that the first few principal components explain a large proportion of the total variance in the dataset. For instance, the first 3 PCs account for more than 70% of the variance. This indicates that most of the information in the data can be captured with fewer dimensions. This can simplify the model and reduce noise.
+
+#When plotting the data along the first few principal components using the biplots as done above, we see a of separation between benign and malignant tumors. This is very apparent in our PC1. This separation suggests that these PCs capture critical characteristics between the two classes, making them valuable for classification.
+
+#Examining the loadings of each feature on the principal components, certain features have high weights (such as Concave_points1, Concavity1, Concave_points3, Compactness1 for PC1), indicating their importance in distinguishing tumors. These features are crucial for identifying malignant tumors, as they contribute heavily to the variance that separates the classes.
+
+
+#Patterns from FA
+
+#FA groups related features into factors. It shows how certain features cluster based on their information. For example, we see "size" factor with features such as "radius" and "perimeter" and a "texture" factor grouping "smoothness" and "compactness." These factors highlight the different tumor characteristics, and they may point to different aspects relevant to diagnosis.
+
+#Factors with high loadings on certain features, like "cell size" and "shape", is more associated with malignant tumors. The factors provide a clear grouping, which can be useful in developing criteria based on clusters of features rather than all our features. This helps to simplify diagnostic criteria.
+
+#By reducing the dataset to fewer factors, FA can reveal which groupsare most relevant, identifying a subset of factors that helps to differentiate between benign and malignant tumors. This simplifies the diagnostic process.
+
+```
+
+```{r}
+#(c)
+
+#PCA - Strengths
+
+#PCA is highly effective for reducing the number of features while retaining as much of the variance as possible. This is useful to diagnosis of tumors, where many features might be correlated and when many features are creating redundancies in the dataset.
+
+#Our performance metrics are the best for PCA. Therefore in terms of performance, PCA has its advantages of performing well. 
+
+#The first principal components capture enough variance to do clear visualization of class separability. Therefore our analysis will be easier to understand and visualize. 
+
+#PCA - Weaknesses
+#The principal components are linear combinations of the original features and may not have clear biological interpretations (specially since we have 30 original features). It can be difficult to directly explain which specific tumor characteristics are captured by each component.
+
+#PCA assumes linear relationships between features, which limit its effectiveness if there are complex, non-linear relationships in the data relevant to diagnosis.
+
+#PCA is sensitive to feature scaling, therefore, improper scaling could lead to misleading components. This requires careful preprocessing and standardization.
+
+
+#FA - Strengths
+
+#FA identifies latent factors, grouping related features together based on variance and correlations between features. In tumor diagnosis, this can reveal meaningful categories (e.g., cell size, texture) that align with biological insights, aiding interpretability.
+
+#Unlike PCA, which focuses on maximizing variance, FA aims to model underlying groups. This makes it easier to interpret the factors in a diagnostic context, and to identify groups of features that may be directly relevant to understanding tumor characteristics.
+
+#FA allows us to chose the number of factors to be included in the analysis. Therefore we can use our judgement in deciding the number of factors. 
+
+#FA - Weaknesses
+
+#FA assumes that the data can be explained by underlying latent factors, which may not always be true. If the assumption of latent constructs is incorrect, the results will not accurately reflect the data structure.
+
+#Unlike PCA, FA does not seek directions that maximize variance, so it may not provide as clear a separation between classes (benign vs. malignant) in visualizations.
+
+#The results of FA depend on the number of factors chosen and the rotation method applied, requiring careful choosing. Different choices may yield different groupings. This can impact the interpret ability and consistency of the results.
+
+```
+
+
+
